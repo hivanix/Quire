@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quire — Markdown to DOCX &amp; PDF</title>
+
+<!-- Libraries (loaded from jsDelivr; needs internet on first open) -->
+<script src="https://cdn.jsdelivr.net/npm/marked@18.0.5/lib/marked.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.11/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.14.0/dist/html2pdf.bundle.min.js"></script>
+
+<style>
+  :root{
+    --ink:#15171C;
+    --ink-soft:#3A3F4A;
+    --muted:#737A86;
+    --paper:#E7E9EE;        /* cool desk surface */
+    --surface:#FFFFFF;
+    --line:#D6DAE1;
+    --line-soft:#E6E9EE;
+    --accent:#3949AB;       /* fountain-pen ink */
+    --accent-strong:#2A3690;
+    --mark:#F4C04E;         /* highlighter, used sparingly */
+    --ok:#2E7D5B;
+
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --font-doc: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+
+    --bar-h: 60px;
+    --shadow-sheet: 0 1px 2px rgba(20,23,28,.06), 0 24px 48px -24px rgba(20,23,28,.30);
+  }
+
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    font-family:var(--font-ui);
+    color:var(--ink);
+    background:var(--paper);
+    -webkit-font-smoothing:antialiased;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+  }
+  button{font-family:inherit;}
+  :focus-visible{outline:2.5px solid var(--accent);outline-offset:2px;border-radius:6px;}
+
+  /* ---------- App bar ---------- */
+  .app-bar{
+    height:var(--bar-h);
+    flex:0 0 auto;
+    display:flex;align-items:center;gap:18px;
+    padding:0 18px;
+    background:var(--surface);
+    border-bottom:1px solid var(--line);
+    z-index:5;
+  }
+  .brand{display:flex;align-items:baseline;gap:10px;min-width:0;}
+  .brand .logo{
+    font-weight:800;font-size:21px;letter-spacing:-.02em;color:var(--ink);
+    display:flex;align-items:center;gap:9px;
+  }
+  .brand .logo .glyph{
+    width:24px;height:24px;flex:0 0 auto;
+    display:grid;place-items:center;
+    border-radius:6px;background:var(--ink);color:#fff;
+    font-size:13px;font-weight:800;transform:rotate(-4deg);
+  }
+  .brand .eyebrow{
+    font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);
+    font-weight:600;white-space:nowrap;
+  }
+  .brand .eyebrow b{color:var(--accent);font-weight:700;}
+
+  .filewrap{
+    display:flex;align-items:center;gap:8px;margin-left:6px;
+    background:var(--paper);border:1px solid var(--line);border-radius:8px;
+    padding:6px 10px;min-width:0;
+  }
+  .filewrap svg{width:15px;height:15px;color:var(--muted);flex:0 0 auto;}
+  #filename{
+    border:none;background:transparent;font:600 14px/1 var(--font-ui);color:var(--ink);
+    width:150px;min-width:60px;
+  }
+  #filename:focus{outline:none;}
+  .filewrap .ext{color:var(--muted);font-size:13px;}
+
+  .spacer{flex:1 1 auto;}
+
+  .actions{display:flex;align-items:center;gap:8px;}
+  .btn{
+    border:1px solid var(--line);
+    background:var(--surface);
+    color:var(--ink);
+    border-radius:9px;
+    padding:9px 14px;
+    font-size:13.5px;font-weight:600;
+    cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;
+    transition:transform .12s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease;
+    white-space:nowrap;
+  }
+  .btn svg{width:15px;height:15px;}
+  .btn:hover{background:var(--paper);}
+  .btn:active{transform:translateY(1px);}
+  .btn.primary{background:var(--ink);color:#fff;border-color:var(--ink);}
+  .btn.primary:hover{background:#23262E;}
+  .btn.ghost{background:transparent;border-color:transparent;color:var(--ink-soft);padding:9px 10px;}
+  .btn.ghost:hover{background:var(--paper);color:var(--ink);}
+  .btn[disabled]{opacity:.55;cursor:progress;}
+
+  /* ---------- Workspace ---------- */
+  .workspace{
+    flex:1 1 auto;min-height:0;
+    display:grid;
+    grid-template-columns: var(--split, 1fr) 7px 1fr;
+  }
+
+  .pane{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--surface);}
+  .pane-head{
+    flex:0 0 auto;
+    height:38px;display:flex;align-items:center;gap:8px;
+    padding:0 16px;
+    font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:700;
+    border-bottom:1px solid var(--line-soft);
+    background:var(--surface);
+  }
+  .pane-head .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);}
+  .pane-head .live{display:flex;align-items:center;gap:7px;color:var(--accent);}
+  .pane-head .live .dot{animation:pulse 1.8s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{opacity:.35;}50%{opacity:1;}}
+
+  /* Editor */
+  .editor-pane{border-right:none;}
+  #editor{
+    flex:1 1 auto;width:100%;resize:none;border:none;
+    padding:22px 26px;
+    font:14px/1.7 var(--font-mono);
+    color:var(--ink);background:var(--surface);
+    tab-size:2;
+  }
+  #editor:focus{outline:none;}
+  #editor::placeholder{color:#AEB4BE;}
+
+  /* Splitter */
+  .splitter{
+    background:var(--line-soft);
+    cursor:col-resize;position:relative;
+  }
+  .splitter::after{
+    content:"";position:absolute;inset:0 -4px;
+  }
+  .splitter:hover, .splitter.dragging{background:var(--accent);}
+
+  /* Preview = the desk + paper sheet (signature) */
+  .preview-pane{background:var(--paper);}
+  .preview-scroll{
+    flex:1 1 auto;overflow:auto;padding:28px 28px 80px;
+  }
+  .sheet{
+    background:var(--surface);
+    max-width:760px;margin:0 auto;
+    box-shadow:var(--shadow-sheet);
+    border:1px solid #fff;
+    border-radius:3px;
+    min-height:60vh;
+  }
+  .doc{
+    padding:64px 72px;
+    font-family:var(--font-doc);
+    font-size:16px;line-height:1.62;color:#1b1e24;
+  }
+  .doc > :first-child{margin-top:0;}
+  .doc > :last-child{margin-bottom:0;}
+
+  /* Document typography (shared look with exports) */
+  .doc h1,.doc h2,.doc h3,.doc h4,.doc h5,.doc h6{
+    font-family:var(--font-ui);font-weight:750;color:var(--ink);
+    line-height:1.22;margin:1.6em 0 .5em;letter-spacing:-.01em;
+  }
+  .doc h1{font-size:2em;margin-top:0;padding-bottom:.28em;border-bottom:1px solid var(--line);}
+  .doc h2{font-size:1.5em;}
+  .doc h3{font-size:1.22em;}
+  .doc h4{font-size:1.05em;}
+  .doc p{margin:0 0 1em;}
+  .doc a{color:var(--accent-strong);text-decoration:underline;text-underline-offset:2px;}
+  .doc strong{font-weight:700;color:var(--ink);}
+  .doc ul,.doc ol{margin:0 0 1em;padding-left:1.5em;}
+  .doc li{margin:.28em 0;}
+  .doc li::marker{color:var(--accent);}
+  .doc blockquote{
+    margin:0 0 1em;padding:.3em 1.1em;border-left:3px solid var(--accent);
+    color:var(--ink-soft);font-style:italic;background:#fbfbfd;
+  }
+  .doc code{
+    font-family:var(--font-mono);font-size:.86em;
+    background:#f1f2f5;padding:.12em .4em;border-radius:4px;
+  }
+  .doc pre{
+    font-family:var(--font-mono);font-size:.84em;line-height:1.55;
+    background:#15171C;color:#e9ebf2;
+    padding:16px 18px;border-radius:8px;overflow:auto;margin:0 0 1.1em;
+  }
+  .doc pre code{background:none;padding:0;color:inherit;font-size:1em;}
+  .doc table{border-collapse:collapse;width:100%;margin:0 0 1.2em;font-size:.95em;}
+  .doc th,.doc td{border:1px solid #c9cdd6;padding:.5em .75em;text-align:left;vertical-align:top;}
+  .doc th{background:var(--ink);color:#fff;font-family:var(--font-ui);font-weight:600;}
+  .doc tr:nth-child(even) td{background:#f7f8fa;}
+  .doc hr{border:none;border-top:1px solid var(--line);margin:2em 0;}
+  .doc img{max-width:100%;border-radius:6px;}
+  .doc ul.contains-task-list, .doc .task-list-item{list-style:none;}
+  .doc .task-list-item{margin-left:-1.4em;padding-left:1.4em;position:relative;}
+  .doc input[type=checkbox]{margin-right:.5em;accent-color:var(--accent);}
+  .doc mark{background:var(--mark);padding:0 .15em;}
+
+  /* ---------- Status bar ---------- */
+  .statusbar{
+    flex:0 0 auto;height:32px;
+    display:flex;align-items:center;gap:18px;
+    padding:0 18px;
+    background:var(--surface);border-top:1px solid var(--line);
+    font-size:12px;color:var(--muted);
+  }
+  .statusbar b{color:var(--ink-soft);font-weight:600;}
+  .statusbar .hint{margin-left:auto;}
+  .statusbar kbd{
+    font:600 11px var(--font-mono);background:var(--paper);border:1px solid var(--line);
+    border-radius:4px;padding:1px 5px;color:var(--ink-soft);
+  }
+
+  .toast{
+    position:fixed;left:50%;bottom:54px;transform:translateX(-50%) translateY(20px);
+    background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;
+    font-size:13.5px;font-weight:500;box-shadow:0 12px 30px -10px rgba(0,0,0,.5);
+    opacity:0;pointer-events:none;transition:opacity .2s, transform .2s;z-index:50;
+    display:flex;align-items:center;gap:9px;
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+  .toast .tick{color:var(--mark);}
+
+  /* off-screen stage used to render the PDF at a fixed width */
+  .pdf-stage{position:fixed;left:-10000px;top:0;width:720px;background:#fff;}
+  .pdf-stage .doc{padding:0;}
+
+  /* ---------- Responsive ---------- */
+  @media (max-width:860px){
+    body{overflow:auto;}
+    .workspace{grid-template-columns:1fr;grid-auto-rows:minmax(0,1fr);}
+    .splitter{display:none;}
+    .editor-pane{height:44vh;}
+    .preview-pane{height:60vh;}
+    .doc{padding:40px 34px;}
+    .brand .eyebrow{display:none;}
+    #filename{width:110px;}
+  }
+
+  @media (prefers-reduced-motion:reduce){
+    *{transition:none!important;animation:none!important;}
+  }
+
+  /* ---------- Print = high-quality, selectable-text PDF ---------- */
+  @media print{
+    @page{margin:18mm;}
+    body{background:#fff;overflow:visible;display:block;}
+    .app-bar,.statusbar,.editor-pane,.splitter,.pane-head,.toast{display:none!important;}
+    .workspace{display:block;}
+    .preview-pane{background:#fff;height:auto;}
+    .preview-scroll{overflow:visible;padding:0;}
+    .sheet{box-shadow:none;border:none;max-width:none;margin:0;border-radius:0;}
+    .doc{padding:0;font-size:11.5pt;color:#000;}
+    .doc h1,.doc h2,.doc h3{page-break-after:avoid;}
+    .doc tr,.doc img,.doc pre,.doc blockquote{page-break-inside:avoid;}
+    .doc pre{background:#f4f4f6;color:#15171C;border:1px solid #ddd;}
+    .doc th{background:#15171C!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  }
+</style>
+</head>
+<body>
+
+  <header class="app-bar">
+    <div class="brand">
+      <span class="logo"><span class="glyph">¶</span>Quire</span>
+      <span class="eyebrow">Markdown <b>&rarr;</b> DOCX &middot; PDF</span>
+    </div>
+
+    <label class="filewrap" title="Output file name">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3v5h5M7 3h8l4 4v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg>
+      <input id="filename" type="text" value="document" spellcheck="false" aria-label="Output file name" />
+    </label>
+
+    <div class="spacer"></div>
+
+    <div class="actions">
+      <button class="btn ghost" id="sampleBtn" title="Load sample document">Sample</button>
+      <button class="btn ghost" id="clearBtn" title="Clear the editor">Clear</button>
+      <button class="btn" id="printBtn" title="Open the print dialog and choose “Save as PDF” for selectable text">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
+        Print
+      </button>
+      <button class="btn primary" id="pdfBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>
+        PDF
+      </button>
+      <button class="btn primary" id="docxBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>
+        DOCX
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <section class="pane editor-pane">
+      <div class="pane-head"><span class="dot"></span>Markdown</div>
+      <textarea id="editor" spellcheck="false" placeholder="Start writing Markdown…  (# Heading, **bold**, - lists, | tables |, ```code```)"></textarea>
+    </section>
+
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize panes"></div>
+
+    <section class="pane preview-pane">
+      <div class="pane-head"><span class="live"><span class="dot"></span>Live preview</span></div>
+      <div class="preview-scroll">
+        <div class="sheet"><article class="doc" id="preview"></article></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span><b id="words">0</b> words</span>
+    <span><b id="chars">0</b> characters</span>
+    <span><b id="readtime">0 min</b> read</span>
+    <span class="hint">PDF &amp; DOCX export the preview exactly &middot; <kbd>Print</kbd> keeps selectable text</span>
+  </footer>
+
+  <div class="toast" id="toast"><span class="tick">✓</span><span id="toastMsg">Done</span></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var editor   = document.getElementById("editor");
+  var preview  = document.getElementById("preview");
+  var fileInput= document.getElementById("filename");
+  var workspace= document.getElementById("workspace");
+  var splitter = document.getElementById("splitter");
+
+  /* ----- Markdown rendering ----- */
+  if (window.marked && marked.setOptions) {
+    marked.setOptions({ gfm: true, breaks: false });
+  }
+
+  function toClean(md) {
+    var raw = window.marked ? marked.parse(md || "") : (md || "");
+    if (window.DOMPurify) {
+      raw = DOMPurify.sanitize(raw, {
+        ADD_TAGS: ["input", "mark"],
+        ADD_ATTR: ["target", "checked", "disabled", "type", "align"]
+      });
+    }
+    return raw;
+  }
+
+  var renderTimer;
+  function render() {
+    preview.innerHTML = toClean(editor.value);
+    // open links in a new tab safely
+    preview.querySelectorAll("a[href]").forEach(function (a) {
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+    });
+    updateStats();
+  }
+  function scheduleRender() {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(render, 110);
+  }
+
+  function updateStats() {
+    var text = editor.value.trim();
+    var words = text ? text.split(/\s+/).length : 0;
+    document.getElementById("words").textContent = words.toLocaleString();
+    document.getElementById("chars").textContent = editor.value.length.toLocaleString();
+    var mins = Math.max(1, Math.round(words / 220));
+    document.getElementById("readtime").textContent = (words ? mins : 0) + " min";
+  }
+
+  editor.addEventListener("input", scheduleRender);
+
+  // soft tab support
+  editor.addEventListener("keydown", function (e) {
+    if (e.key === "Tab") {
+      e.preventDefault();
+      var s = this.selectionStart, en = this.selectionEnd;
+      this.value = this.value.slice(0, s) + "  " + this.value.slice(en);
+      this.selectionStart = this.selectionEnd = s + 2;
+      scheduleRender();
+    }
+  });
+
+  /* ----- Toast ----- */
+  var toast = document.getElementById("toast");
+  var toastMsg = document.getElementById("toast").querySelector("#toastMsg") || document.getElementById("toastMsg");
+  var toastTimer;
+  function notify(msg) {
+    toastMsg.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 2400);
+  }
+
+  function safeName() {
+    var n = (fileInput.value || "document").trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "-");
+    return n || "document";
+  }
+  function busy(btn, label) {
+    btn.dataset.label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = label;
+  }
+  function done(btn) {
+    btn.disabled = false;
+    if (btn.dataset.label) btn.innerHTML = btn.dataset.label;
+  }
+
+  /* ----- Word-friendly stylesheet injected into the .docx ----- */
+  var DOCX_CSS =
+    "body{font-family:Georgia,'Times New Roman',serif;font-size:11pt;line-height:1.5;color:#1b1e24;}" +
+    "h1,h2,h3,h4,h5,h6{font-family:Calibri,Arial,sans-serif;font-weight:700;color:#15171C;margin:16pt 0 6pt;line-height:1.2;}" +
+    "h1{font-size:22pt;border-bottom:1px solid #d6dae1;padding-bottom:4pt;}" +
+    "h2{font-size:17pt;}h3{font-size:14pt;}h4{font-size:12pt;}" +
+    "p{margin:0 0 10pt;}" +
+    "a{color:#2A3690;text-decoration:underline;}" +
+    "strong{font-weight:700;color:#15171C;}" +
+    "ul,ol{margin:0 0 10pt;padding-left:26pt;}li{margin:0 0 4pt;}" +
+    "blockquote{margin:0 0 10pt;padding:2pt 12pt;border-left:3pt solid #3949AB;color:#3A3F4A;font-style:italic;}" +
+    "code{font-family:Consolas,'Courier New',monospace;font-size:10pt;background:#f1f2f5;padding:1pt 3pt;}" +
+    "pre{font-family:Consolas,'Courier New',monospace;font-size:9.5pt;background:#f5f6f8;border:1px solid #e0e3e8;padding:9pt;white-space:pre-wrap;margin:0 0 10pt;}" +
+    "pre code{background:none;padding:0;}" +
+    "table{border-collapse:collapse;width:100%;margin:0 0 12pt;}" +
+    "th,td{border:1px solid #9aa0aa;padding:5pt 8pt;font-size:10.5pt;text-align:left;}" +
+    "th{background:#15171C;color:#ffffff;}" +
+    "hr{border:none;border-top:1px solid #d6dae1;}" +
+    "img{max-width:100%;}";
+
+  function docHtml() {
+    return '<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" ' +
+      'xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">' +
+      '<head><meta charset="utf-8"><title>' + safeName() + '</title><style>' + DOCX_CSS + '</style></head>' +
+      '<body>' + preview.innerHTML + '</body></html>';
+  }
+
+  function download(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 400);
+  }
+
+  /* ----- Export: DOCX ----- */
+  document.getElementById("docxBtn").addEventListener("click", function () {
+    if (!preview.innerHTML.trim()) { notify("Nothing to export yet"); return; }
+    if (!window.htmlDocx) { notify("DOCX library didn't load — check your connection"); return; }
+    var btn = this; busy(btn, "Building…");
+    try {
+      var blob = window.htmlDocx.asBlob(docHtml(), {
+        orientation: "portrait",
+        margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 } // 1 inch = 1440 twips
+      });
+      download(blob, safeName() + ".docx");
+      notify("Word document saved");
+    } catch (err) {
+      console.error(err); notify("Couldn't build the DOCX");
+    } finally { done(btn); }
+  });
+
+  /* ----- Export: PDF (one-click download via render) ----- */
+  document.getElementById("pdfBtn").addEventListener("click", function () {
+    if (!preview.innerHTML.trim()) { notify("Nothing to export yet"); return; }
+    if (!window.html2pdf) { notify("PDF library didn't load — try Print instead"); return; }
+    var btn = this; busy(btn, "Rendering…");
+
+    var stage = document.createElement("div");
+    stage.className = "pdf-stage";
+    stage.innerHTML = '<article class="doc">' + preview.innerHTML + '</article>';
+    document.body.appendChild(stage);
+
+    var opt = {
+      margin: [14, 14, 16, 14],            // mm
+      filename: safeName() + ".pdf",
+      image: { type: "jpeg", quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" },
+      jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"] }
+    };
+
+    window.html2pdf().set(opt).from(stage.firstChild).save()
+      .then(function () { notify("PDF saved"); })
+      .catch(function (err) { console.error(err); notify("Couldn't build the PDF — try Print"); })
+      .finally(function () { stage.remove(); done(btn); });
+  });
+
+  /* ----- Print / Save as PDF (selectable text, best fidelity) ----- */
+  document.getElementById("printBtn").addEventListener("click", function () {
+    if (!preview.innerHTML.trim()) { notify("Nothing to print yet"); return; }
+    window.print();
+  });
+
+  /* ----- Sample / Clear ----- */
+  document.getElementById("sampleBtn").addEventListener("click", function () {
+    editor.value = SAMPLE; render();
+    editor.scrollTop = 0; notify("Sample loaded");
+  });
+  document.getElementById("clearBtn").addEventListener("click", function () {
+    if (editor.value && !confirm("Clear the editor?")) return;
+    editor.value = ""; render(); editor.focus();
+  });
+
+  /* ----- Draggable splitter ----- */
+  var dragging = false;
+  splitter.addEventListener("pointerdown", function (e) {
+    dragging = true; splitter.classList.add("dragging");
+    splitter.setPointerCapture(e.pointerId);
+  });
+  splitter.addEventListener("pointermove", function (e) {
+    if (!dragging) return;
+    var rect = workspace.getBoundingClientRect();
+    var ratio = (e.clientX - rect.left) / rect.width;
+    ratio = Math.min(0.78, Math.max(0.22, ratio));
+    workspace.style.setProperty("--split", (ratio * 100) + "%");
+  });
+  function stopDrag(e) {
+    if (!dragging) return;
+    dragging = false; splitter.classList.remove("dragging");
+    try { splitter.releasePointerCapture(e.pointerId); } catch (x) {}
+  }
+  splitter.addEventListener("pointerup", stopDrag);
+  splitter.addEventListener("pointercancel", stopDrag);
+
+  /* ----- Keyboard shortcuts ----- */
+  document.addEventListener("keydown", function (e) {
+    var mod = e.metaKey || e.ctrlKey;
+    if (mod && e.shiftKey && (e.key === "P" || e.key === "p")) { e.preventDefault(); document.getElementById("pdfBtn").click(); }
+    else if (mod && e.shiftKey && (e.key === "D" || e.key === "d")) { e.preventDefault(); document.getElementById("docxBtn").click(); }
+    else if (mod && (e.key === "p")) { /* let native print work */ }
+  });
+
+  /* ----- Sample document ----- */
+  var SAMPLE = [
+    "# Project Atlas — Quarterly Brief",
+    "",
+    "> A short, well-formatted document to show how Markdown becomes a polished **DOCX** and **PDF**.",
+    "",
+    "## Summary",
+    "",
+    "Atlas shipped **on schedule** this quarter. Adoption climbed across every region, and the new",
+    "onboarding flow cut time-to-first-value from days to *minutes*.",
+    "",
+    "Key wins:",
+    "",
+    "- Reduced setup steps from **12 → 4**",
+    "- Added support for `dark mode` and keyboard navigation",
+    "- Launched in 3 new markets",
+    "",
+    "## Results by region",
+    "",
+    "| Region | New users | Growth | Notes |",
+    "| --- | ---: | ---: | --- |",
+    "| North | 4,210 | +18% | Strongest paid conversion |",
+    "| EMEA | 3,640 | +24% | Localization paid off |",
+    "| APAC | 2,980 | +31% | Fastest-growing segment |",
+    "",
+    "## What we learned",
+    "",
+    "1. Onboarding friction was the single biggest drop-off point.",
+    "2. Customers wanted *fewer* options, not more.",
+    "3. Performance is a feature — speed correlated with retention.",
+    "",
+    "### A note on architecture",
+    "",
+    "We moved the export pipeline to run entirely client-side:",
+    "",
+    "```js",
+    "function exportDocument(markdown, format) {",
+    "  const html = render(markdown);",
+    "  return format === 'pdf' ? toPDF(html) : toDOCX(html);",
+    "}",
+    "```",
+    "",
+    "### Checklist",
+    "",
+    "- [x] Ship onboarding redesign",
+    "- [x] Add export to DOCX & PDF",
+    "- [ ] Localize remaining help docs",
+    "",
+    "---",
+    "",
+    "Read more in the [full report](https://example.com).  ",
+    "Questions? Reach the team at **atlas@example.com**."
+  ].join("\n");
+
+  // boot
+  editor.value = SAMPLE;
+  render();
+})();
+</script>
+</body>
+</html>
